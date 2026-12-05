@@ -1,18 +1,26 @@
-// Joyland HTML fetcher — Cloudflare Worker (no storage, no secrets).
-// GET https://<your-worker>/?url=<joyland url>  ->  { ok, status, finalUrl, html }
+// Joyland HTML fetcher — Cloudflare Worker with Browser Rendering.
+// Joyland builds its pages in the browser, so a plain fetch returns an empty shell.
+// This Worker opens the page in a real headless browser and returns the finished HTML.
 //
-// Deploy: Cloudflare dashboard -> Workers & Pages -> Create -> Hello World -> Edit code -> paste this -> Deploy.
-// Optional: add a variable ALLOWED_ORIGIN = https://<your-github-username>.github.io to lock CORS to your site.
+//   GET /?url=<joyland url>                 -> { ok, status, finalUrl, html }
+//   GET /?url=<a>&url=<b>&url=<c> (max 20)  -> { ok, results: [{ url, ok, html | error }] }
+//
+// Needs: package.json (@cloudflare/puppeteer), wrangler.toml with the BROWSER binding.
+
+import puppeteer from "@cloudflare/puppeteer";
 
 const ALLOWED_HOSTS = ["joyland.ai", "www.joyland.ai"];
-const MAX_BYTES = 6 * 1024 * 1024;
+const MAX_URLS = 20;
+const TABS = 3; // pages rendered in parallel inside ONE browser
+const UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 
 export default {
   async fetch(request, env) {
     const origin = request.headers.get("Origin") || "";
     const allowed = env.ALLOWED_ORIGIN || "*";
     const cors = {
-      "Access-Control-Allow-Origin": allowed === "*" ? "*" : allowed,
+      "Access-Control-Allow-Origin": allowed,
       "Access-Control-Allow-Methods": "GET, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type",
       "Vary": "Origin",
@@ -27,38 +35,80 @@ export default {
     if (request.method !== "GET") return json({ ok: false, error: "Method not allowed" }, 405);
     if (allowed !== "*" && origin && origin !== allowed) return json({ ok: false, error: "Origin not allowed" }, 403);
 
-    const target = new URL(request.url).searchParams.get("url");
-    if (!target) return json({ ok: false, error: "Missing ?url=" }, 400);
-
-    let u;
-    try { u = new URL(target); } catch { return json({ ok: false, error: "Invalid URL" }, 400); }
-    if (u.protocol !== "https:" || !ALLOWED_HOSTS.includes(u.hostname)) {
-      return json({ ok: false, error: "Only https://joyland.ai links are allowed" }, 400);
+    const targets = [...new Set(new URL(request.url).searchParams.getAll("url"))];
+    if (!targets.length) return json({ ok: false, error: "Missing ?url=" }, 400);
+    if (targets.length > MAX_URLS) return json({ ok: false, error: "Too many urls" }, 400);
+    for (const t of targets) {
+      let u;
+      try { u = new URL(t); } catch { return json({ ok: false, error: "Invalid URL" }, 400); }
+      if (u.protocol !== "https:" || !ALLOWED_HOSTS.includes(u.hostname))
+        return json({ ok: false, error: "Only https://joyland.ai links are allowed" }, 400);
     }
 
+    let results;
     try {
-      const res = await fetch(u.toString(), {
-        redirect: "follow",
-        signal: AbortSignal.timeout(15000),
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
-          "Accept": "text/html,application/xhtml+xml",
-          "Accept-Language": "en-US,en;q=0.9",
-        },
-        cf: { cacheTtl: 0, cacheEverything: false },
-      });
-
-      // Make sure a redirect didn't leave joyland.ai
-      const finalHost = new URL(res.url).hostname;
-      if (!ALLOWED_HOSTS.includes(finalHost)) return json({ ok: false, error: "Redirected off-site" }, 400);
-
-      const buf = await res.arrayBuffer();
-      if (buf.byteLength > MAX_BYTES) return json({ ok: false, error: "Page too large" }, 502);
-      const html = new TextDecoder("utf-8").decode(buf);
-      return json({ ok: res.ok, status: res.status, finalUrl: res.url, html });
+      results = env.BROWSER ? await renderAll(env, targets) : await plainAll(targets);
     } catch (e) {
-      return json({ ok: false, error: "Fetch failed: " + (e && e.message ? e.message : e) }, 502);
+      const msg = String((e && e.message) || e);
+      if (/429|limit|too many/i.test(msg))
+        return json({ ok: false, error: "Cloudflare browser limit reached (free plan: 1 new browser per 20 seconds, 10 minutes per day). Wait a bit and retry." }, 429);
+      return json({ ok: false, error: "Render failed: " + msg }, 502);
     }
+
+    if (targets.length === 1) {
+      const r = results[0];
+      return r.html ? json({ ok: true, status: 200, finalUrl: r.finalUrl || r.url, html: r.html }) : json({ ok: false, error: r.error || "Failed" }, 502);
+    }
+    return json({ ok: true, results });
   },
 };
+
+async function renderAll(env, urls) {
+  const browser = await puppeteer.launch(env.BROWSER);
+  try {
+    const out = new Array(urls.length);
+    let next = 0;
+    const lane = async () => {
+      while (next < urls.length) {
+        const i = next++;
+        out[i] = await renderOne(browser, urls[i]);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(TABS, urls.length) }, lane));
+    return out;
+  } finally {
+    await browser.close();
+  }
+}
+
+async function renderOne(browser, url) {
+  const page = await browser.newPage();
+  try {
+    await page.setUserAgent(UA);
+    await page.setRequestInterception(true);
+    page.on("request", r => (["font", "media"].includes(r.resourceType()) ? r.abort() : r.continue()));
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 25000 });
+    // wait until the app has drawn something
+    await page
+      .waitForFunction(() => { const a = document.querySelector("#app"); return a && a.innerText.trim().length > 40; }, { timeout: 12000 })
+      .catch(() => {});
+    await new Promise(r => setTimeout(r, 1500)); // let lists/comments finish loading
+    return { url, ok: true, finalUrl: page.url(), html: await page.content() };
+  } catch (e) {
+    return { url, ok: false, error: String((e && e.message) || e) };
+  } finally {
+    await page.close().catch(() => {});
+  }
+}
+
+// Fallback if the BROWSER binding is missing (returns Joyland's raw, unrendered HTML)
+async function plainAll(urls) {
+  return Promise.all(urls.map(async url => {
+    try {
+      const res = await fetch(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(15000) });
+      return { url, ok: res.ok, finalUrl: res.url, html: await res.text() };
+    } catch (e) {
+      return { url, ok: false, error: String((e && e.message) || e) };
+    }
+  }));
+}
