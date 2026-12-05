@@ -1,0 +1,1116 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <meta name="color-scheme" content="dark" />
+        <title>Joyland Notifier</title>
+        <style>
+            :root {
+                --bg: #0e0e13;
+                --card: #171720;
+                --card2: #1f1f2b;
+                --line: #2a2a3a;
+                --tx: #f2f2f7;
+                --mut: #9a9ab0;
+                --acc: #ff5fa2;
+                --acc2: #8b6cff;
+                --ok: #4ade80;
+                --bad: #f87171;
+            }
+            * {
+                box-sizing: border-box;
+            }
+            html,
+            body {
+                margin: 0;
+                background: var(--bg);
+                color: var(--tx);
+                font:
+                    15px/1.45 system-ui,
+                    -apple-system,
+                    Segoe UI,
+                    Roboto,
+                    sans-serif;
+            }
+            button {
+                font: inherit;
+                color: inherit;
+                cursor: pointer;
+            }
+            header {
+                position: sticky;
+                top: 0;
+                z-index: 5;
+                background: rgba(14, 14, 19, 0.92);
+                backdrop-filter: blur(8px);
+                border-bottom: 1px solid var(--line);
+            }
+            .bar {
+                max-width: 760px;
+                margin: 0 auto;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                padding: 10px 14px;
+            }
+            .brand {
+                font-weight: 700;
+                background: linear-gradient(90deg, var(--acc), var(--acc2));
+                -webkit-background-clip: text;
+                background-clip: text;
+                color: transparent;
+                margin-right: auto;
+            }
+            .tab {
+                background: none;
+                border: 0;
+                padding: 8px 12px;
+                border-radius: 999px;
+                color: var(--mut);
+                position: relative;
+            }
+            .tab.on {
+                background: var(--card2);
+                color: var(--tx);
+            }
+            .badge {
+                position: absolute;
+                top: 0;
+                right: 0;
+                min-width: 18px;
+                height: 18px;
+                padding: 0 5px;
+                border-radius: 9px;
+                background: var(--acc);
+                color: #fff;
+                font-size: 11px;
+                font-weight: 700;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+            }
+            main {
+                max-width: 760px;
+                margin: 0 auto;
+                padding: 14px;
+            }
+            .card {
+                background: var(--card);
+                border: 1px solid var(--line);
+                border-radius: 14px;
+                padding: 14px;
+                margin-bottom: 12px;
+            }
+            .row {
+                display: flex;
+                gap: 10px;
+                align-items: center;
+            }
+            .sp {
+                flex: 1;
+            }
+            .mut {
+                color: var(--mut);
+                font-size: 13px;
+            }
+            h2 {
+                margin: 0 0 4px;
+                font-size: 18px;
+            }
+            input[type="url"],
+            input[type="text"] {
+                width: 100%;
+                padding: 11px 12px;
+                border-radius: 10px;
+                border: 1px solid var(--line);
+                background: var(--card2);
+                color: var(--tx);
+                font: inherit;
+            }
+            .btn {
+                padding: 9px 14px;
+                border-radius: 10px;
+                border: 1px solid var(--line);
+                background: var(--card2);
+            }
+            .btn.p {
+                border: 0;
+                background: linear-gradient(90deg, var(--acc), var(--acc2));
+                font-weight: 600;
+            }
+            .btn:disabled {
+                opacity: 0.5;
+                cursor: default;
+            }
+            .stats {
+                display: flex;
+                gap: 18px;
+                margin-top: 10px;
+                flex-wrap: wrap;
+            }
+            .stat b {
+                display: block;
+                font-size: 17px;
+            }
+            .stat span {
+                font-size: 12px;
+                color: var(--mut);
+            }
+            .grid {
+                display: grid;
+                grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+                gap: 10px;
+            }
+            .bot {
+                background: var(--card);
+                border: 1px solid var(--line);
+                border-radius: 12px;
+                overflow: hidden;
+                cursor: pointer;
+                text-align: left;
+                padding: 0;
+                display: block;
+                width: 100%;
+            }
+            .bot:hover {
+                border-color: var(--acc2);
+            }
+            .bot .im {
+                height: 150px;
+                background: var(--card2) center/cover no-repeat;
+                position: relative;
+            }
+            .bot .nm {
+                padding: 8px 10px 2px;
+                font-weight: 600;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+            .bot .mt {
+                padding: 0 10px 10px;
+                font-size: 12px;
+                color: var(--mut);
+            }
+            .pill {
+                position: absolute;
+                right: 6px;
+                top: 6px;
+                background: var(--acc);
+                color: #fff;
+                border-radius: 999px;
+                font-size: 11px;
+                font-weight: 700;
+                padding: 2px 8px;
+            }
+            .n {
+                display: flex;
+                gap: 10px;
+                padding: 12px;
+                border-bottom: 1px solid var(--line);
+                cursor: default;
+            }
+            .n:last-child {
+                border: 0;
+            }
+            .n.bot-link {
+                cursor: pointer;
+            }
+            .n .ic {
+                font-size: 20px;
+                width: 28px;
+                text-align: center;
+            }
+            .n .t {
+                font-weight: 600;
+            }
+            .n .b {
+                color: var(--mut);
+                font-size: 13px;
+                white-space: pre-line;
+            }
+            .n .dot {
+                width: 8px;
+                height: 8px;
+                border-radius: 50%;
+                background: var(--acc);
+                margin-top: 7px;
+                flex: none;
+            }
+            .n.read .dot {
+                visibility: hidden;
+            }
+            .n.read .t {
+                font-weight: 500;
+            }
+            .cm {
+                display: flex;
+                gap: 10px;
+                padding: 12px 0;
+                border-bottom: 1px solid var(--line);
+            }
+            .cm:last-child {
+                border: 0;
+            }
+            .av {
+                width: 36px;
+                height: 36px;
+                border-radius: 50%;
+                background: var(--card2) center/cover;
+                flex: none;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                font-weight: 700;
+                color: var(--mut);
+            }
+            .cm .u {
+                font-weight: 600;
+            }
+            .cm .x {
+                white-space: pre-wrap;
+                word-break: break-word;
+            }
+            .new {
+                background: var(--acc);
+                color: #fff;
+                border-radius: 6px;
+                font-size: 10px;
+                font-weight: 700;
+                padding: 1px 6px;
+                margin-left: 6px;
+            }
+            .err {
+                background: #2a1418;
+                border: 1px solid #5a2630;
+                color: #ffb4bd;
+                border-radius: 10px;
+                padding: 10px 12px;
+                margin-bottom: 12px;
+                white-space: pre-line;
+            }
+            .ok {
+                color: var(--ok);
+            }
+            details {
+                margin-top: 12px;
+            }
+            summary {
+                cursor: pointer;
+                color: var(--mut);
+                font-size: 13px;
+            }
+            pre {
+                background: var(--card2);
+                padding: 10px;
+                border-radius: 8px;
+                overflow: auto;
+                max-height: 220px;
+                font-size: 12px;
+            }
+            .toast {
+                position: fixed;
+                left: 50%;
+                bottom: 22px;
+                transform: translateX(-50%);
+                background: var(--card2);
+                border: 1px solid var(--line);
+                padding: 10px 16px;
+                border-radius: 12px;
+                z-index: 9;
+            }
+            .spin {
+                display: inline-block;
+                width: 12px;
+                height: 12px;
+                border: 2px solid var(--mut);
+                border-top-color: var(--acc);
+                border-radius: 50%;
+                animation: s 0.8s linear infinite;
+                vertical-align: -2px;
+                margin-right: 6px;
+            }
+            @keyframes s {
+                to {
+                    transform: rotate(360deg);
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <header><div class="bar" id="bar"></div></header>
+        <main id="main"></main>
+
+        <script>
+            /* ============ CONFIG — edit this once, then push to GitHub Pages ============ */
+            const CONFIG = {
+                WORKER_URL: "https://joyland-creator-info.d39340803.workers.dev", // your deployed Worker URL
+                COMMENT_ITEM_SELECTOR: null, // optional: CSS selector for ONE comment on a bot page (overrides auto-detect)
+                MAX_NOTIFICATIONS: 500,
+                MAX_COMMENTS_PER_BOT: 100,
+            };
+            /* ============================================================================ */
+
+            const KEY = "joyland-notifier:v1";
+            const DEFAULT = { profileUrl: null, snapshot: null, notifications: [], comments: {}, lastChecked: null };
+            let S = load();
+            let view = "bots",
+                curBot = null,
+                busy = false,
+                error = "",
+                status = "";
+
+            function load() {
+                try {
+                    return Object.assign({}, DEFAULT, JSON.parse(localStorage.getItem(KEY) || "{}"));
+                } catch {
+                    return { ...DEFAULT };
+                }
+            }
+            function save() {
+                try {
+                    localStorage.setItem(KEY, JSON.stringify(S));
+                } catch {
+                    toast("Browser storage is full");
+                }
+            }
+
+            /* ---------- tiny DOM helper ---------- */
+            function h(tag, props, ...kids) {
+                const e = document.createElement(tag);
+                for (const [k, v] of Object.entries(props || {})) {
+                    if (k === "class") e.className = v;
+                    else if (k === "style") e.style.cssText = v;
+                    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+                    else if (v !== false && v != null) e.setAttribute(k, v === true ? "" : v);
+                }
+                for (const c of kids.flat())
+                    if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(c));
+                return e;
+            }
+            function toast(m) {
+                const t = h("div", { class: "toast" }, m);
+                document.body.append(t);
+                setTimeout(() => t.remove(), 2600);
+            }
+            const txt = (e) => (e ? e.textContent.replace(/\s+/g, " ").trim() : "");
+            const ago = (ts) => {
+                const s = (Date.now() - ts) / 1000;
+                if (s < 60) return "just now";
+                if (s < 3600) return Math.floor(s / 60) + "m ago";
+                if (s < 86400) return Math.floor(s / 3600) + "h ago";
+                return new Date(ts).toLocaleDateString();
+            };
+            const hash = (s) => {
+                let x = 5381;
+                for (let i = 0; i < s.length; i++) x = ((x << 5) + x + s.charCodeAt(i)) >>> 0;
+                return x.toString(36);
+            };
+            function parseCount(s) {
+                s = (s || "").toLowerCase().replace(/,/g, "").trim();
+                const m = s.match(/^([\d.]+)\s*([km]?)/);
+                if (!m) return null;
+                return Math.round(parseFloat(m[1]) * ({ k: 1e3, m: 1e6 }[m[2]] || 1));
+            }
+
+            /* ---------- worker ---------- */
+            async function fetchHtml(url) {
+                if (CONFIG.WORKER_URL.includes("YOUR-SUBDOMAIN"))
+                    throw new Error(
+                        "WORKER_URL isn't set yet. Open index.html and put your Cloudflare Worker URL in CONFIG."
+                    );
+                let r;
+                try {
+                    r = await fetch(CONFIG.WORKER_URL + "?url=" + encodeURIComponent(url));
+                } catch {
+                    throw new Error("Couldn't reach the backend. Check your connection or the Worker URL.");
+                }
+                const j = await r.json().catch(() => null);
+                if (!j) throw new Error("Backend returned an unexpected response.");
+                if (!j.html) throw new Error(j.error || "Backend error " + (j.status || r.status));
+                if (!j.ok) throw new Error("Joyland answered with HTTP " + j.status);
+                return { html: j.html, finalUrl: j.finalUrl || url };
+            }
+            async function fetchMany(urls) {
+                const q = urls.map((u) => "url=" + encodeURIComponent(u)).join("&");
+                let r;
+                try {
+                    r = await fetch(CONFIG.WORKER_URL + "?" + q);
+                } catch {
+                    throw new Error("Couldn't reach the backend. Check your connection or the Worker URL.");
+                }
+                const j = await r.json().catch(() => null);
+                if (!j || !j.results) throw new Error((j && j.error) || "Backend returned an unexpected response.");
+                return Object.fromEntries(j.results.map((x) => [x.url, x]));
+            }
+            const toDoc = (html) => new DOMParser().parseFromString(html, "text/html");
+            const origin = () => {
+                try {
+                    return new URL(S.profileUrl).origin;
+                } catch {
+                    return "https://www.joyland.ai";
+                }
+            };
+
+            /* ---------- parse profile ---------- */
+            function parseProfile(doc) {
+                const user = txt(doc.querySelector(".text-xl.font-bold"));
+                if (!user) {
+                    const shell = txt(doc.querySelector("#app")).length < 40;
+                    throw new Error(
+                        shell
+                            ? "Joyland sent an empty page shell. Make sure the Worker has the BROWSER binding (Browser Rendering) enabled — see README."
+                            : "Couldn't find a profile on that page. Is the link a Joyland profile?"
+                    );
+                }
+                const bio = txt(doc.querySelector(".line-clamp-3"));
+                const st = {};
+                doc.querySelectorAll("div.text-xs").forEach((l) => {
+                    const k = txt(l).toLowerCase();
+                    if (["followers", "following", "likes"].includes(k) && l.previousElementSibling)
+                        st[k] = parseCount(txt(l.previousElementSibling));
+                });
+                const tabs = {};
+                doc.querySelectorAll('[data-info="sub"]').forEach((c) => {
+                    const label = txt(c.parentElement.querySelector(".relative.z-10")).toLowerCase();
+                    if (label) tabs[label] = parseCount(txt(c));
+                });
+                const bots = {};
+                const links = doc.querySelectorAll('.profile-bot-grid a[href^="/chat/"]');
+                (links.length ? links : doc.querySelectorAll('a[href^="/chat/"]')).forEach((a) => {
+                    const href = a.getAttribute("href");
+                    const id = href.split("/").pop();
+                    const nums = [...a.querySelectorAll('div[class*="mt-auto"] span')].map(txt);
+                    const img = a.querySelector("img");
+                    bots[id] = {
+                        id,
+                        href,
+                        name: txt(a.querySelector("span.truncate")) || id,
+                        tagline: txt(a.querySelector(".line-clamp-2")),
+                        img: img ? img.getAttribute("src") : "",
+                        chatsRaw: nums[0] || "",
+                        chats: parseCount(nums[0]),
+                        likesRaw: nums[1] || "",
+                        likes: parseCount(nums[1]),
+                    };
+                });
+                return {
+                    user,
+                    bio,
+                    followers: st.followers,
+                    following: st.following,
+                    likes: st.likes,
+                    favorites: tabs.favorites,
+                    posts: tabs.post ?? tabs.posts,
+                    botCount: tabs["public bots"] ?? Object.keys(bots).length,
+                    bots,
+                };
+            }
+
+            /* ---------- diff profile -> notifications ---------- */
+            const sgn = (n) => (n > 0 ? "+" : "") + n;
+            function diffProfile(o, c) {
+                const out = [];
+                const num = (k, one, many, type, icon) => {
+                    if (o[k] != null && c[k] != null && o[k] !== c[k]) {
+                        const d = c[k] - o[k];
+                        out.push({
+                            type,
+                            icon,
+                            title: `${sgn(d)} ${Math.abs(d) === 1 ? one : many}`,
+                            body: `${o[k]} → ${c[k]}`,
+                        });
+                    }
+                };
+                num("followers", "follower", "followers", "follower", "👤");
+                num("following", "following", "following", "follower", "➡️");
+                num("likes", "profile like", "profile likes", "like", "❤️");
+                num("posts", "post", "posts", "info", "📝");
+                num("favorites", "favorite", "favorites", "info", "⭐");
+                if (o.bio !== c.bio) out.push({ type: "info", icon: "✏️", title: "Bio changed", body: c.bio });
+                for (const id in c.bots) {
+                    const b = c.bots[id],
+                        p = o.bots[id];
+                    if (!p) {
+                        out.push({
+                            type: "bot",
+                            icon: "🤖",
+                            title: `New public bot: ${b.name}`,
+                            body: b.tagline,
+                            botId: id,
+                        });
+                        continue;
+                    }
+                    const lines = [];
+                    if (p.chats !== b.chats && b.chats != null) lines.push(`💬 chats ${p.chatsRaw} → ${b.chatsRaw}`);
+                    if (p.likes !== b.likes && b.likes != null)
+                        lines.push(`❤️ likes ${p.likesRaw} → ${b.likesRaw} (${sgn(b.likes - (p.likes || 0))})`);
+                    if (lines.length)
+                        out.push({ type: "bot", icon: "🤖", title: b.name, body: lines.join("\n"), botId: id });
+                }
+                for (const id in o.bots)
+                    if (!c.bots[id])
+                        out.push({
+                            type: "bot",
+                            icon: "🚫",
+                            title: `Bot no longer public: ${o.bots[id].name}`,
+                            body: "",
+                        });
+                return out;
+            }
+            function notify(n) {
+                S.notifications.unshift({
+                    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+                    ts: Date.now(),
+                    read: false,
+                    ...n,
+                });
+                if (S.notifications.length > CONFIG.MAX_NOTIFICATIONS)
+                    S.notifications.length = CONFIG.MAX_NOTIFICATIONS;
+            }
+
+            async function refreshProfile() {
+                if (!S.profileUrl || busy) return;
+                busy = true;
+                error = "";
+                status = "Checking your profile…";
+                render();
+                try {
+                    const { html } = await fetchHtml(S.profileUrl);
+                    const cur = parseProfile(toDoc(html));
+                    if (!S.snapshot)
+                        notify({
+                            type: "info",
+                            icon: "🔔",
+                            title: `Now tracking ${cur.user}`,
+                            body: "Changes will appear here the next time you open the site.",
+                        });
+                    else diffProfile(S.snapshot, cur).reverse().forEach(notify);
+                    S.snapshot = cur;
+                    S.lastChecked = Date.now();
+                    save();
+                } catch (e) {
+                    error = e.message;
+                }
+                busy = false;
+                status = "";
+                render();
+            }
+
+            /* ---------- comments ---------- */
+            function findComments(doc) {
+                let items = [];
+                if (CONFIG.COMMENT_ITEM_SELECTOR) items = [...doc.querySelectorAll(CONFIG.COMMENT_ITEM_SELECTOR)];
+                else {
+                    const cands = [
+                        ...doc.querySelectorAll('[class*="comment" i],[data-comment-id],[id*="comment" i]'),
+                    ].filter((e) => e.parentElement && txt(e).length > 1);
+                    const groups = new Map();
+                    for (const e of cands) {
+                        const key = e.parentElement;
+                        if (!groups.has(key)) groups.set(key, new Map());
+                        const sig = e.tagName + "|" + [...e.classList].sort().join(".");
+                        const m = groups.get(key);
+                        m.set(sig, [...(m.get(sig) || []), e]);
+                    }
+                    const itemRe = /item|card|entry|row|reply|cell/i,
+                        listRe = /list|wrap|container|section|panel|total|count|title|header/i;
+                    let best = [],
+                        bestScore = -Infinity;
+                    for (const m of groups.values())
+                        for (const [sig, g] of m) {
+                            const avg = g.reduce((a, e) => a + txt(e).length, 0) / g.length;
+                            const score =
+                                g.length * 100 +
+                                (itemRe.test(sig) ? 50 : 0) -
+                                (listRe.test(sig) ? 60 : 0) +
+                                Math.min(avg, 40) / 40;
+                            if (score > bestScore) {
+                                best = g;
+                                bestScore = score;
+                            }
+                        }
+                    items = best;
+                }
+                const small = (e) => (e && txt(e).length < 60 ? e : null);
+                return items
+                    .map((it) => {
+                        const author = txt(
+                            small(it.querySelector('[class*="name" i],[class*="user" i],[class*="author" i]'))
+                        );
+                        const time = txt(it.querySelector('time,[class*="time" i],[class*="date" i]'));
+                        let text = txt(it.querySelector('[class*="content" i],[class*="text" i],[class*="body" i],p'));
+                        if (!text || text === author) text = txt(it).replace(author, "").replace(time, "").trim();
+                        const img = it.querySelector("img");
+                        const id =
+                            it.getAttribute("data-comment-id") ||
+                            it.getAttribute("data-id") ||
+                            hash(author + "|" + text + "|" + time);
+                        return { id, author, text, time, avatar: img ? img.getAttribute("src") : "" };
+                    })
+                    .filter((c) => c.text);
+            }
+
+            async function loadComments(botId, opts = {}) {
+                const bot = S.snapshot && S.snapshot.bots[botId];
+                if (!bot) return;
+                const html = opts.html != null ? opts.html : (await fetchHtml(origin() + bot.href)).html;
+                const doc = toDoc(html);
+                const items = findComments(doc).slice(0, CONFIG.MAX_COMMENTS_PER_BOT);
+                const prev = S.comments[botId];
+                const seen = new Set(prev ? prev.items.map((c) => c.id) : []);
+                const fresh = prev ? items.filter((c) => !seen.has(c.id)) : [];
+                fresh
+                    .slice(0, 10)
+                    .reverse()
+                    .forEach((c) =>
+                        notify({
+                            type: "comment",
+                            icon: "💬",
+                            title: `${c.author || "Someone"} commented on ${bot.name}`,
+                            body: c.text,
+                            botId,
+                        })
+                    );
+                if (fresh.length > 10)
+                    notify({
+                        type: "comment",
+                        icon: "💬",
+                        title: `+${fresh.length - 10} more comments on ${bot.name}`,
+                        body: "",
+                        botId,
+                    });
+                const debug = {
+                    htmlLength: html.length,
+                    shell: txt(doc.querySelector("#app")).length < 40 && !items.length,
+                    snippet: html.slice(0, 1500),
+                };
+                S.comments[botId] = { checkedAt: Date.now(), items, freshIds: fresh.map((c) => c.id), debug };
+                save();
+                return S.comments[botId];
+            }
+
+            async function openBot(botId) {
+                curBot = botId;
+                view = "comments";
+                error = "";
+                status = "Loading comments…";
+                busy = true;
+                render();
+                try {
+                    await loadComments(botId);
+                } catch (e) {
+                    error = e.message;
+                }
+                busy = false;
+                status = "";
+                render();
+            }
+
+            async function scanAll() {
+                if (!S.snapshot || busy) return;
+                busy = true;
+                error = "";
+                status = "Scanning all bots… this can take about a minute";
+                render();
+                let failed = 0;
+                try {
+                    const bots = Object.values(S.snapshot.bots),
+                        base = origin();
+                    const res = await fetchMany(bots.map((b) => base + b.href));
+                    for (const b of bots) {
+                        const r = res[base + b.href];
+                        if (r && r.html) {
+                            try {
+                                await loadComments(b.id, { html: r.html });
+                            } catch {
+                                failed++;
+                            }
+                        } else failed++;
+                    }
+                    if (failed) error = `${failed} bot page(s) couldn't be loaded.`;
+                    else toast("Comment scan finished");
+                } catch (e) {
+                    error = e.message;
+                }
+                busy = false;
+                status = "";
+                render();
+            }
+
+            /* ---------- views ---------- */
+            const unread = () => S.notifications.filter((n) => !n.read).length;
+
+            function renderBar() {
+                const bar = document.getElementById("bar");
+                bar.replaceChildren(h("div", { class: "brand" }, "✦ Joyland Notifier"));
+                if (!S.profileUrl) return;
+                const t = (id, label, extra) =>
+                    h(
+                        "button",
+                        {
+                            class: "tab" + (view === id || (id === "bots" && view === "comments") ? " on" : ""),
+                            onclick: () => {
+                                view = id;
+                                render();
+                            },
+                        },
+                        label,
+                        extra
+                    );
+                bar.append(
+                    t("bots", "Profile"),
+                    t(
+                        "notifs",
+                        "Notifications",
+                        unread() ? h("span", { class: "badge" }, unread() > 99 ? "99+" : unread()) : null
+                    ),
+                    t("settings", "⚙")
+                );
+            }
+
+            function setupView() {
+                const inp = h("input", {
+                    type: "url",
+                    placeholder: "https://www.joyland.ai/profile/…",
+                    autofocus: true,
+                });
+                const go = () => {
+                    let u;
+                    try {
+                        u = new URL(inp.value.trim());
+                    } catch {
+                        return toast("That doesn't look like a link");
+                    }
+                    if (!/(^|\.)joyland\.ai$/.test(u.hostname)) return toast("Use a joyland.ai profile link");
+                    S = { ...DEFAULT, profileUrl: u.toString() };
+                    save();
+                    view = "bots";
+                    render();
+                    refreshProfile();
+                };
+                inp.addEventListener("keydown", (e) => e.key === "Enter" && go());
+                return h(
+                    "div",
+                    { class: "card" },
+                    h("h2", {}, "Paste your Joyland profile link"),
+                    h("p", { class: "mut" }, "It's saved only in this browser, so you won't need to paste it again."),
+                    inp,
+                    h(
+                        "div",
+                        { style: "margin-top:10px" },
+                        h("button", { class: "btn p", onclick: go }, "Start tracking")
+                    )
+                );
+            }
+
+            function botsView() {
+                const s = S.snapshot,
+                    wrap = h("div");
+                if (!s) {
+                    wrap.append(h("div", { class: "card mut" }, busy ? "Loading your profile…" : "No data yet."));
+                    return wrap;
+                }
+                const stat = (v, l) => h("div", { class: "stat" }, h("b", {}, v ?? "–"), h("span", {}, l));
+                wrap.append(
+                    h(
+                        "div",
+                        { class: "card" },
+                        h(
+                            "div",
+                            { class: "row" },
+                            h("div", {}, h("h2", {}, s.user), h("div", { class: "mut" }, s.bio)),
+                            h("div", { class: "sp" })
+                        ),
+                        h(
+                            "div",
+                            { class: "stats" },
+                            stat(s.followers, "Followers"),
+                            stat(s.following, "Following"),
+                            stat(s.likes, "Likes"),
+                            stat(s.botCount, "Public bots"),
+                            stat(s.posts, "Posts")
+                        ),
+                        h(
+                            "div",
+                            { class: "row", style: "margin-top:12px;flex-wrap:wrap" },
+                            h("button", { class: "btn p", disabled: busy, onclick: refreshProfile }, "Refresh"),
+                            h("button", { class: "btn", disabled: busy, onclick: scanAll }, "Scan all bot comments"),
+                            h("span", { class: "mut" }, S.lastChecked ? "Checked " + ago(S.lastChecked) : "")
+                        )
+                    )
+                );
+                const grid = h("div", { class: "grid" });
+                for (const b of Object.values(s.bots)) {
+                    const c = S.comments[b.id],
+                        n = c && c.freshIds ? c.freshIds.length : 0;
+                    grid.append(
+                        h(
+                            "button",
+                            { class: "bot", onclick: () => openBot(b.id) },
+                            h(
+                                "div",
+                                {
+                                    class: "im",
+                                    style: b.img ? `background-image:url("${b.img.replace(/"/g, "%22")}")` : "",
+                                },
+                                n ? h("span", { class: "pill" }, n + " new") : null
+                            ),
+                            h("div", { class: "nm" }, b.name),
+                            h("div", { class: "mt" }, `💬 ${b.chatsRaw}  ·  ❤️ ${b.likesRaw}`)
+                        )
+                    );
+                }
+                wrap.append(grid);
+                return wrap;
+            }
+
+            function commentsView() {
+                const bot = S.snapshot && S.snapshot.bots[curBot],
+                    data = S.comments[curBot];
+                if (!bot) {
+                    view = "bots";
+                    return botsView();
+                }
+                const fresh = new Set(data ? data.freshIds || [] : []);
+                const wrap = h("div");
+                wrap.append(
+                    h(
+                        "div",
+                        { class: "row", style: "margin-bottom:10px" },
+                        h(
+                            "button",
+                            {
+                                class: "btn",
+                                onclick: () => {
+                                    view = "bots";
+                                    render();
+                                },
+                            },
+                            "← Back"
+                        ),
+                        h("div", { class: "sp" }),
+                        h("button", { class: "btn", disabled: busy, onclick: () => openBot(curBot) }, "Refresh")
+                    )
+                );
+                const card = h(
+                    "div",
+                    { class: "card" },
+                    h("h2", {}, bot.name),
+                    h("div", { class: "mut" }, bot.tagline)
+                );
+                if (data && data.items.length) {
+                    card.append(
+                        h(
+                            "div",
+                            { class: "mut", style: "margin:6px 0" },
+                            `${data.items.length} comment(s) · checked ${ago(data.checkedAt)}`
+                        )
+                    );
+                    data.items.forEach((c) =>
+                        card.append(
+                            h(
+                                "div",
+                                { class: "cm" },
+                                h(
+                                    "div",
+                                    {
+                                        class: "av",
+                                        style: c.avatar
+                                            ? `background-image:url("${c.avatar.replace(/"/g, "%22")}")`
+                                            : "",
+                                    },
+                                    c.avatar ? "" : (c.author || "?")[0].toUpperCase()
+                                ),
+                                h(
+                                    "div",
+                                    {},
+                                    h(
+                                        "div",
+                                        {},
+                                        h("span", { class: "u" }, c.author || "Anonymous"),
+                                        " ",
+                                        h("span", { class: "mut" }, c.time),
+                                        fresh.has(c.id) ? h("span", { class: "new" }, "NEW") : null
+                                    ),
+                                    h("div", { class: "x" }, c.text)
+                                )
+                            )
+                        )
+                    );
+                } else if (data) {
+                    card.append(
+                        h(
+                            "p",
+                            { class: "mut" },
+                            data.debug.shell
+                                ? "No comments found — this page looks like an empty shell that Joyland renders in the browser."
+                                : "No comments found on this page (there may be none, or the layout isn't recognised yet)."
+                        )
+                    );
+                }
+                if (data)
+                    card.append(
+                        h(
+                            "details",
+                            {},
+                            h("summary", {}, "Debug"),
+                            h("div", { class: "mut" }, `HTML length: ${data.debug.htmlLength}`),
+                            h("pre", {}, data.debug.snippet)
+                        )
+                    );
+                wrap.append(card);
+                return wrap;
+            }
+
+            function notifsView() {
+                const wrap = h("div");
+                wrap.append(
+                    h(
+                        "div",
+                        { class: "row", style: "margin-bottom:10px" },
+                        h("h2", { style: "margin:0" }, "Notifications"),
+                        h("div", { class: "sp" }),
+                        h(
+                            "button",
+                            {
+                                class: "btn",
+                                onclick: () => {
+                                    S.notifications.forEach((n) => (n.read = true));
+                                    save();
+                                    render();
+                                },
+                            },
+                            "Mark all read"
+                        ),
+                        h(
+                            "button",
+                            {
+                                class: "btn",
+                                onclick: () => {
+                                    if (confirm("Clear all notifications?")) {
+                                        S.notifications = [];
+                                        save();
+                                        render();
+                                    }
+                                },
+                            },
+                            "Clear"
+                        )
+                    )
+                );
+                const card = h("div", { class: "card", style: "padding:0" });
+                if (!S.notifications.length)
+                    card.append(
+                        h(
+                            "div",
+                            { class: "mut", style: "padding:16px" },
+                            "Nothing yet. Updates on your profile and bots will be collected here."
+                        )
+                    );
+                S.notifications.forEach((n) => {
+                    const open = n.botId && S.snapshot && S.snapshot.bots[n.botId];
+                    card.append(
+                        h(
+                            "div",
+                            {
+                                class: "n" + (n.read ? " read" : "") + (open ? " bot-link" : ""),
+                                onclick: () => {
+                                    n.read = true;
+                                    save();
+                                    open ? openBot(n.botId) : render();
+                                },
+                            },
+                            h("div", { class: "ic" }, n.icon || "🔔"),
+                            h(
+                                "div",
+                                { class: "sp" },
+                                h("div", { class: "t" }, n.title),
+                                n.body ? h("div", { class: "b" }, n.body) : null,
+                                h("div", { class: "mut" }, ago(n.ts))
+                            ),
+                            h("div", { class: "dot" })
+                        )
+                    );
+                });
+                wrap.append(card);
+                return wrap;
+            }
+
+            function settingsView() {
+                return h(
+                    "div",
+                    {},
+                    h(
+                        "div",
+                        { class: "card" },
+                        h("h2", {}, "Profile link"),
+                        h("div", { class: "mut", style: "word-break:break-all" }, S.profileUrl),
+                        h(
+                            "div",
+                            { style: "margin-top:10px" },
+                            h(
+                                "button",
+                                {
+                                    class: "btn",
+                                    onclick: () => {
+                                        if (confirm("Change profile? Notifications and saved data will be cleared.")) {
+                                            S = { ...DEFAULT };
+                                            save();
+                                            render();
+                                        }
+                                    },
+                                },
+                                "Change profile link"
+                            )
+                        )
+                    ),
+                    h(
+                        "div",
+                        { class: "card" },
+                        h("h2", {}, "Data"),
+                        h(
+                            "p",
+                            { class: "mut" },
+                            "Everything is stored only in this browser. The backend keeps nothing."
+                        ),
+                        h(
+                            "button",
+                            {
+                                class: "btn",
+                                onclick: () => {
+                                    if (confirm("Erase everything saved by this site?")) {
+                                        localStorage.removeItem(KEY);
+                                        S = { ...DEFAULT };
+                                        view = "bots";
+                                        render();
+                                    }
+                                },
+                            },
+                            "Reset everything"
+                        )
+                    )
+                );
+            }
+
+            function render() {
+                renderBar();
+                const m = document.getElementById("main");
+                m.replaceChildren();
+                if (error) m.append(h("div", { class: "err" }, error));
+                if (status)
+                    m.append(
+                        h("div", { class: "mut", style: "margin-bottom:10px" }, h("span", { class: "spin" }), status)
+                    );
+                if (!S.profileUrl) return m.append(setupView());
+                m.append(
+                    { bots: botsView, comments: commentsView, notifs: notifsView, settings: settingsView }[view]()
+                );
+            }
+
+            render();
+            if (S.profileUrl) refreshProfile();
+        </script>
+    </body>
+</html>
