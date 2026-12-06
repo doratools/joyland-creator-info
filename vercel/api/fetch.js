@@ -1,5 +1,4 @@
 // Joyland HTML fetcher — Vercel Function (Node.js) using headless Chromium.
-// Same behaviour as the Cloudflare Worker version:
 //   GET /api/fetch?url=<joyland url>                 -> { ok, status, finalUrl, html }
 //   GET /api/fetch?url=<a>&url=<b>&url=<c> (max 20)  -> { ok, results: [{ url, ok, html | error }] }
 // Stores nothing. Only https://joyland.ai links are allowed.
@@ -9,10 +8,13 @@ import puppeteer from "puppeteer-core";
 
 const ALLOWED_HOSTS = ["joyland.ai", "www.joyland.ai"];
 const MAX_URLS = 20;
-const TABS = 3;                 // pages rendered in parallel inside ONE browser (one wave per request)
-const BUDGET_MS = 30000;        // don't start new pages after this; return what we have
-const PAGE_HARD_CAP_MS = 35000; // no single page may take longer (function limit is 60 s, so we always answer in time)
-const BLOCK_IMAGES = true;      // saves CPU/memory; image addresses stay in the HTML
+const TABS = 2;                   // parallel pages inside ONE browser (kept conservative for memory)
+const BUDGET_MS = 38000;          // stop starting new pages after this to stay safely under 60s
+const PAGE_HARD_CAP_MS = 45000;   // per-page hard ceiling
+const RENDER_MAX_WAIT_MS = 28000; // max time to wait for profile/bot DOM & stability per page
+const SETTLE_MS = 1200;           // how long DOM content must stay unchanged before considering it settled
+const POLL_INTERVAL_MS = 400;     // how often to check if DOM finished updating
+const BLOCK_IMAGES = true;        // saves CPU/memory; image URLs remain in HTML attributes
 const BLOCK_HOSTS = /doubleclick|googletagmanager|google-analytics|googlesyndication|facebook\.(net|com)|clarity\.ms|criteo|bing\.com|ads-twitter|volccdn|volcengine|sentry/i;
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 
@@ -22,11 +24,13 @@ const cors = () => ({
   "Access-Control-Allow-Headers": "Content-Type",
   "Vary": "Origin",
 });
+
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), {
     status,
     headers: { ...cors(), "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
   });
+
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 export function OPTIONS() {
@@ -37,16 +41,24 @@ export async function GET(request) {
   try {
     const allowed = process.env.ALLOWED_ORIGIN || "*";
     const origin = request.headers.get("origin") || "";
-    if (allowed !== "*" && origin && origin !== allowed) return json({ ok: false, error: "Origin not allowed" }, 403);
+    if (allowed !== "*" && origin && origin !== allowed) {
+      return json({ ok: false, error: "Origin not allowed" }, 403);
+    }
 
     const targets = [...new Set(new URL(request.url).searchParams.getAll("url"))];
     if (!targets.length) return json({ ok: false, error: "Missing ?url=" }, 400);
     if (targets.length > MAX_URLS) return json({ ok: false, error: "Too many urls" }, 400);
+
     for (const t of targets) {
       let u;
-      try { u = new URL(t); } catch { return json({ ok: false, error: "Invalid URL" }, 400); }
-      if (u.protocol !== "https:" || !ALLOWED_HOSTS.includes(u.hostname))
+      try {
+        u = new URL(t);
+      } catch {
+        return json({ ok: false, error: "Invalid URL" }, 400);
+      }
+      if (u.protocol !== "https:" || !ALLOWED_HOSTS.includes(u.hostname)) {
         return json({ ok: false, error: "Only https://joyland.ai links are allowed" }, 400);
+      }
     }
 
     const results = await renderAll(targets);
@@ -69,15 +81,17 @@ async function renderAll(urls) {
     executablePath: await chromium.executablePath(),
     headless: "shell",
   });
+
   try {
     const out = new Array(urls.length);
     let next = 0;
     const lane = async () => {
       while (next < urls.length) {
         const i = next++;
-        out[i] = Date.now() - started > BUDGET_MS
-          ? { url: urls[i], ok: false, error: "Skipped: out of time, try again" }
-          : await renderOne(browser, urls[i]);
+        out[i] =
+          Date.now() - started > BUDGET_MS
+            ? { url: urls[i], ok: false, error: "Skipped: out of time, try again" }
+            : await renderOne(browser, urls[i]);
       }
     };
     await Promise.all(Array.from({ length: Math.min(TABS, urls.length) }, lane));
@@ -87,33 +101,97 @@ async function renderAll(urls) {
   }
 }
 
+async function waitUntilDomSettles(page, maxWaitMs = RENDER_MAX_WAIT_MS, settleMs = SETTLE_MS) {
+  const start = Date.now();
+  let lastSignature = "";
+  let stableSince = null;
+  let sawProfileContent = false;
+
+  while (Date.now() - start < maxWaitMs) {
+    const snap = await page
+      .evaluate(() => {
+        const app = document.querySelector("#app");
+        const text = (app ? app.innerText : document.body?.innerText || "").trim();
+        const botLinks = document.querySelectorAll('.profile-bot-grid a[href^="/chat/"], a[href^="/chat/"]').length;
+        const hasProfileStats = /followers/i.test(text) && (/public bots/i.test(text) || /likes/i.test(text));
+        const hasContent = botLinks > 0 || hasProfileStats || text.length > 120;
+        return {
+          hasContent,
+          sig: `${text.length}:${botLinks}:${text.slice(0, 120)}:${text.slice(-120)}`,
+        };
+      })
+      .catch(() => ({ hasContent: false, sig: "" }));
+
+    if (snap.hasContent) {
+      sawProfileContent = true;
+      if (snap.sig === lastSignature) {
+        if (!stableSince) stableSince = Date.now();
+        if (Date.now() - stableSince >= settleMs) {
+          return { settled: true, sawProfileContent };
+        }
+      } else {
+        lastSignature = snap.sig;
+        stableSince = Date.now();
+      }
+    }
+
+    await sleep(POLL_INTERVAL_MS);
+  }
+
+  return { settled: false, sawProfileContent };
+}
+
 async function renderOne(browser, url) {
   const page = await browser.newPage();
   let timer;
-  const cap = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("Page took too long")), PAGE_HARD_CAP_MS); });
+  const cap = new Promise((_, rej) => {
+    timer = setTimeout(() => rej(new Error("Page took too long")), PAGE_HARD_CAP_MS);
+  });
+
   const work = (async () => {
     await page.setUserAgent(UA);
     await page.setViewport({ width: 1280, height: 900 });
     await page.setRequestInterception(true);
+
     page.on("request", r => {
       const type = r.resourceType();
-      if (["font", "media"].includes(type) || (BLOCK_IMAGES && type === "image") || BLOCK_HOSTS.test(r.url())) r.abort().catch(() => {});
-      else r.continue().catch(() => {});
+      if (["font", "media"].includes(type) || (BLOCK_IMAGES && type === "image") || BLOCK_HOSTS.test(r.url())) {
+        r.abort().catch(() => {});
+      } else {
+        r.continue().catch(() => {});
+      }
     });
+
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: 25000 });
+
+    // Wait for initial #app mount if present
     await page
-      .waitForFunction(() => { const a = document.querySelector("#app"); return a && a.innerText.trim().length > 40; }, { timeout: 12000 })
+      .waitForFunction(
+        () => {
+          const a = document.querySelector("#app");
+          return a && a.innerText.trim().length > 0;
+        },
+        { timeout: 10000 }
+      )
       .catch(() => {});
-    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)).catch(() => {}); // trigger lazy-loaded comments
-    await sleep(2000);
-    // Slim copy of the page, built inside the browser (no scripts/styles/svg) so the response stays small
+
+    // Wait for profile/bot content and let dynamic DOM updates settle
+    await waitUntilDomSettles(page);
+
+    // Scroll to trigger lazy-loaded items, then let any newly loaded elements settle briefly
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)).catch(() => {});
+    await waitUntilDomSettles(page, 6000, 800);
+
+    // Slim copy of the rendered DOM (strips heavy scripts/styles/svgs while keeping text, links, and counts)
     const html = await page.evaluate(() => {
       const d = document.documentElement.cloneNode(true);
       d.querySelectorAll("script,style,noscript,svg,link,iframe").forEach(e => e.remove());
       return "<!DOCTYPE html>" + d.outerHTML;
     });
+
     return { url, ok: true, finalUrl: page.url(), html };
   })();
+
   try {
     return await Promise.race([work, cap]);
   } catch (e) {
