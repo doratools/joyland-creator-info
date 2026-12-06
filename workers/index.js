@@ -11,8 +11,9 @@ import puppeteer from "@cloudflare/puppeteer";
 
 const ALLOWED_HOSTS = ["joyland.ai", "www.joyland.ai"];
 const MAX_URLS = 20;
-const TABS = 2; // pages rendered in parallel inside ONE browser
-const BUDGET_MS = 100000; // stop starting new pages after this, return what we have
+const TABS = 3; // pages rendered in parallel inside ONE browser (one wave per request)
+const BUDGET_MS = 40000;   // stop starting new pages after this, return what we have
+const PAGE_HARD_CAP_MS = 40000; // no single page may take longer (whole request must finish well under 100 s)
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 
@@ -100,21 +101,32 @@ async function renderAll(env, urls) {
 
 async function renderOne(browser, url) {
   const page = await browser.newPage();
-  try {
+  let timer;
+  const cap = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("Page took too long")), PAGE_HARD_CAP_MS); });
+  const work = (async () => {
     await page.setUserAgent(UA);
-    await page.setRequestInterception(true);
-    page.on("request", r => (["font", "media"].includes(r.resourceType()) ? r.abort() : r.continue()));
-    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45000 });
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 25000 });
     // wait until the app has drawn something
     await page
-      .waitForFunction(() => { const a = document.querySelector("#app"); return a && a.innerText.trim().length > 40; }, { timeout: 25000 })
+      .waitForFunction(() => { const a = document.querySelector("#app"); return a && a.innerText.trim().length > 40; }, { timeout: 12000 })
       .catch(() => {});
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)).catch(() => {}); // trigger lazy-loaded comments
-    await new Promise(r => setTimeout(r, 3000)); // let lists/comments finish loading
-    return { url, ok: true, finalUrl: page.url(), html: await page.content() };
+    await new Promise(r => setTimeout(r, 2000)); // let lists/comments finish loading
+    // Build a slim copy of the page INSIDE the browser (no scripts/styles/svg) so the Worker handles far less data
+    const html = await page.evaluate(() => {
+      const d = document.documentElement.cloneNode(true);
+      d.querySelectorAll("script,style,noscript,svg,link,iframe").forEach(e => e.remove());
+      return "<!DOCTYPE html>" + d.outerHTML;
+    });
+    return { url, ok: true, finalUrl: page.url(), html };
+  })();
+  try {
+    return await Promise.race([work, cap]);
   } catch (e) {
+    work.catch(() => {});
     return { url, ok: false, error: String((e && e.message) || e) };
   } finally {
+    clearTimeout(timer);
     await page.close().catch(() => {});
   }
 }
