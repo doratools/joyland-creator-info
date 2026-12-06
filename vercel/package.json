@@ -1,9 +1,0 @@
-{
-  "name": "joyland-vercel-fetcher",
-  "private": true,
-  "type": "module",
-  "dependencies": {
-    "@sparticuz/chromium": "latest",
-    "puppeteer-core": "latest"
-  }
-}
