@@ -349,6 +349,9 @@
                 COMMENT_ITEM_SELECTOR: null, // optional: CSS selector for ONE comment on a bot page (overrides auto-detect)
                 MAX_NOTIFICATIONS: 500,
                 MAX_COMMENTS_PER_BOT: 100,
+                SCAN_CHUNK: 3, // bots per request (one browser launch); shrinks automatically after a failure
+                SCAN_GAP_MS: 21000, // wait between requests (Cloudflare free: 1 new browser per 20 s)
+                SCAN_MAX_TRIES: 30, // attempts per bot before giving up on it
             };
             /* ============================================================================ */
 
@@ -415,36 +418,65 @@
             }
 
             /* ---------- worker ---------- */
+            let lastLaunch = 0;
+            async function cooldown() {
+                // Cloudflare free plan: 1 new browser per ~20 s, so space requests out
+                const prev = status;
+                for (
+                    let w = lastLaunch + CONFIG.SCAN_GAP_MS - Date.now();
+                    w > 0;
+                    w = lastLaunch + CONFIG.SCAN_GAP_MS - Date.now()
+                ) {
+                    status = `Waiting for the browser limit… ${Math.ceil(w / 1000)}s`;
+                    render();
+                    await sleep(Math.min(1000, w));
+                }
+                lastLaunch = Date.now();
+                status = prev;
+                render();
+            }
             async function fetchHtml(url) {
                 if (CONFIG.WORKER_URL.includes("YOUR-SUBDOMAIN"))
                     throw new Error(
                         "WORKER_URL isn't set yet. Open index.html and put your Cloudflare Worker URL in CONFIG."
                     );
-                let r;
-                try {
-                    r = await fetch(CONFIG.WORKER_URL + "?url=" + encodeURIComponent(url));
-                } catch {
-                    throw new Error("Couldn't reach the backend. Check your connection or the Worker URL.");
+                for (let attempt = 0; ; attempt++) {
+                    await cooldown();
+                    let r;
+                    try {
+                        r = await fetch(CONFIG.WORKER_URL + "?url=" + encodeURIComponent(url));
+                    } catch {
+                        throw new Error(
+                            "Couldn't reach the backend (it may have timed out). Check your connection or the Worker URL."
+                        );
+                    }
+                    const j = await r.json().catch(() => null);
+                    if (r.status === 429 && attempt < 3) continue; // shared limit hit: wait and retry automatically
+                    if (!j) throw new Error("Backend returned an unexpected response.");
+                    if (!j.html) throw new Error(j.error || "Backend error " + (j.status || r.status));
+                    if (!j.ok) throw new Error("Joyland answered with HTTP " + j.status);
+                    return { html: j.html, finalUrl: j.finalUrl || url };
                 }
-                const j = await r.json().catch(() => null);
-                if (!j) throw new Error("Backend returned an unexpected response.");
-                if (!j.html) throw new Error(j.error || "Backend error " + (j.status || r.status));
-                if (!j.ok) throw new Error("Joyland answered with HTTP " + j.status);
-                return { html: j.html, finalUrl: j.finalUrl || url };
             }
             async function fetchMany(urls) {
+                await cooldown();
                 const q = urls.map((u) => "url=" + encodeURIComponent(u)).join("&");
                 let r;
                 try {
                     r = await fetch(CONFIG.WORKER_URL + "?" + q);
                 } catch {
-                    throw new Error("Couldn't reach the backend. Check your connection or the Worker URL.");
+                    throw new Error("The backend didn't answer (it may have timed out). Retrying…");
                 }
                 const j = await r.json().catch(() => null);
-                if (!j || !j.results) throw new Error((j && j.error) || "Backend returned an unexpected response.");
+                if (j && j.html && !j.results) return { [urls[0]]: { url: urls[0], ok: true, html: j.html } };
+                if (!j || !j.results)
+                    throw Object.assign(new Error((j && j.error) || "Backend returned an unexpected response."), {
+                        rate: r.status === 429,
+                    });
                 return Object.fromEntries(j.results.map((x) => [x.url, x]));
             }
             const toDoc = (html) => new DOMParser().parseFromString(html, "text/html");
+            const botUrl = (b) => origin() + "/botProfile/" + b.id.split("-")[0]; // e.g. https://www.joyland.ai/botProfile/ZKNkj
             const origin = () => {
                 try {
                     return new URL(S.profileUrl).origin;
@@ -634,6 +666,7 @@
                     items = best;
                 }
                 const small = (e) => (e && txt(e).length < 60 ? e : null);
+                const dupes = {};
                 return items
                     .map((it) => {
                         const author = txt(
@@ -643,10 +676,12 @@
                         let text = txt(it.querySelector('[class*="content" i],[class*="text" i],[class*="body" i],p'));
                         if (!text || text === author) text = txt(it).replace(author, "").replace(time, "").trim();
                         const img = it.querySelector("img");
-                        const id =
+                        const base =
                             it.getAttribute("data-comment-id") ||
                             it.getAttribute("data-id") ||
-                            hash(author + "|" + text + "|" + time);
+                            hash(author + "|" + text); // time is NOT part of the id ("2h ago" keeps changing)
+                        const n = (dupes[base] = (dupes[base] || 0) + 1);
+                        const id = n > 1 ? base + "~" + n : base;
                         return { id, author, text, time, avatar: img ? img.getAttribute("src") : "" };
                     })
                     .filter((c) => c.text);
@@ -655,12 +690,13 @@
             async function loadComments(botId, opts = {}) {
                 const bot = S.snapshot && S.snapshot.bots[botId];
                 if (!bot) return;
-                const html = opts.html != null ? opts.html : (await fetchHtml(origin() + bot.href)).html;
+                const html = opts.html != null ? opts.html : (await fetchHtml(botUrl(bot))).html;
                 const doc = toDoc(html);
                 const items = findComments(doc).slice(0, CONFIG.MAX_COMMENTS_PER_BOT);
                 const prev = S.comments[botId];
-                const seen = new Set(prev ? prev.items.map((c) => c.id) : []);
-                const fresh = prev ? items.filter((c) => !seen.has(c.id)) : [];
+                const baseline = !prev || prev.idv !== 2; // first look at this bot: remember, don't notify
+                const seenSet = new Set(baseline ? [] : prev.seen || []);
+                const fresh = baseline ? [] : items.filter((c) => !seenSet.has(c.id));
                 fresh
                     .slice(0, 10)
                     .reverse()
@@ -686,7 +722,15 @@
                     shell: txt(doc.querySelector("#app")).length < 40 && !items.length,
                     snippet: html.slice(0, 1500),
                 };
-                S.comments[botId] = { checkedAt: Date.now(), items, freshIds: fresh.map((c) => c.id), debug };
+                const seen = [...new Set([...seenSet, ...items.map((c) => c.id)])].slice(-1000);
+                S.comments[botId] = {
+                    idv: 2,
+                    checkedAt: Date.now(),
+                    items,
+                    seen,
+                    freshIds: fresh.map((c) => c.id),
+                    debug,
+                };
                 save();
                 return S.comments[botId];
             }
@@ -708,34 +752,77 @@
                 render();
             }
 
+            const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+            let scanning = false,
+                stopScan = false;
             async function scanAll() {
                 if (!S.snapshot || busy) return;
-                busy = true;
+                busy = scanning = true;
+                stopScan = false;
                 error = "";
-                status = "Scanning all bots… this can take about a minute";
-                render();
-                let failed = 0;
-                try {
-                    const bots = Object.values(S.snapshot.bots),
-                        base = origin();
-                    const res = await fetchMany(bots.map((b) => base + b.href));
-                    for (const b of bots) {
-                        const r = res[base + b.href];
-                        if (r && r.html) {
-                            try {
-                                await loadComments(b.id, { html: r.html });
-                            } catch {
-                                failed++;
-                            }
-                        } else failed++;
+                const bots = Object.values(S.snapshot.bots),
+                    todo = new Set(bots.map((b) => b.id)),
+                    tries = {},
+                    gaveUp = [];
+                const bump = (id) => {
+                    tries[id] = (tries[id] || 0) + 1;
+                    if (tries[id] >= CONFIG.SCAN_MAX_TRIES) {
+                        todo.delete(id);
+                        gaveUp.push(id);
                     }
-                    if (failed) error = `${failed} bot page(s) couldn't be loaded.`;
-                    else toast("Comment scan finished");
-                } catch (e) {
-                    error = e.message;
+                };
+                const show = (extra) => {
+                    status = `Scanning bot pages… ${bots.length - todo.size - gaveUp.length}/${bots.length}${extra || ""}`;
+                    render();
+                };
+                show();
+                let lastStart = 0,
+                    size = CONFIG.SCAN_CHUNK;
+                while (todo.size && !stopScan) {
+                    for (let w = lastStart + CONFIG.SCAN_GAP_MS - Date.now(); w > 0 && !stopScan; w -= 1000) {
+                        show(` · next batch in ${Math.ceil(w / 1000)}s`);
+                        await sleep(Math.min(1000, w));
+                    }
+                    if (stopScan) break;
+                    lastStart = Date.now();
+                    const chunk = [...todo].slice(0, size),
+                        urls = chunk.map((id) => botUrl(S.snapshot.bots[id]));
+                    show(" · loading…");
+                    try {
+                        const res = await fetchMany(urls);
+                        let ok = 0;
+                        for (let i = 0; i < chunk.length; i++) {
+                            const r = res[urls[i]];
+                            if (r && r.html) {
+                                try {
+                                    await loadComments(chunk[i], { html: r.html });
+                                    todo.delete(chunk[i]);
+                                    ok++;
+                                } catch {
+                                    bump(chunk[i]);
+                                }
+                            } else bump(chunk[i]);
+                        }
+                        error = "";
+                        size = ok === chunk.length ? Math.min(CONFIG.SCAN_CHUNK, size + 1) : Math.max(1, size - 1);
+                    } catch (e) {
+                        chunk.forEach(bump);
+                        error = e.message;
+                        size = Math.max(1, Math.floor(size / 2));
+                    } // failed batch -> smaller batches
+                    show();
                 }
-                busy = false;
+                busy = scanning = false;
                 status = "";
+                if (stopScan) error = "Scan stopped.";
+                else if (gaveUp.length)
+                    error =
+                        `Couldn't read ${gaveUp.length} bot page(s) after ${CONFIG.SCAN_MAX_TRIES} tries: ` +
+                        gaveUp.map((id) => S.snapshot.bots[id].name).join(", ");
+                else {
+                    error = "";
+                    toast("All bot pages scanned");
+                }
                 render();
             }
 
@@ -836,7 +923,22 @@
                             "div",
                             { class: "row", style: "margin-top:12px;flex-wrap:wrap" },
                             h("button", { class: "btn p", disabled: busy, onclick: refreshProfile }, "Refresh"),
-                            h("button", { class: "btn", disabled: busy, onclick: scanAll }, "Scan all bot comments"),
+                            scanning
+                                ? h(
+                                      "button",
+                                      {
+                                          class: "btn",
+                                          onclick: () => {
+                                              stopScan = true;
+                                          },
+                                      },
+                                      "Stop scan"
+                                  )
+                                : h(
+                                      "button",
+                                      { class: "btn", disabled: busy, onclick: scanAll },
+                                      "Scan all bot comments"
+                                  ),
                             h("span", { class: "mut" }, S.lastChecked ? "Checked " + ago(S.lastChecked) : "")
                         )
                     )
