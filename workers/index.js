@@ -11,12 +11,26 @@ import puppeteer from "@cloudflare/puppeteer";
 
 const ALLOWED_HOSTS = ["joyland.ai", "www.joyland.ai"];
 const MAX_URLS = 20;
-const TABS = 3; // pages rendered in parallel inside ONE browser
+const TABS = 2; // pages rendered in parallel inside ONE browser
+const BUDGET_MS = 100000; // stop starting new pages after this, return what we have
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 
 export default {
   async fetch(request, env) {
+    try {
+      return await handle(request, env);
+    } catch (e) {
+      return new Response(JSON.stringify({ ok: false, error: "Worker error: " + String((e && e.message) || e) }), {
+        status: 500,
+        headers: { "Access-Control-Allow-Origin": env.ALLOWED_ORIGIN || "*", "Content-Type": "application/json; charset=utf-8" },
+      });
+    }
+  },
+};
+
+async function handle(request, env) {
+  {
     const origin = request.headers.get("Origin") || "";
     const allowed = env.ALLOWED_ORIGIN || "*";
     const cors = {
@@ -60,18 +74,21 @@ export default {
       return r.html ? json({ ok: true, status: 200, finalUrl: r.finalUrl || r.url, html: r.html }) : json({ ok: false, error: r.error || "Failed" }, 502);
     }
     return json({ ok: true, results });
-  },
-};
+  }
+}
 
 async function renderAll(env, urls) {
   const browser = await puppeteer.launch(env.BROWSER);
   try {
     const out = new Array(urls.length);
+    const started = Date.now();
     let next = 0;
     const lane = async () => {
       while (next < urls.length) {
         const i = next++;
-        out[i] = await renderOne(browser, urls[i]);
+        out[i] = Date.now() - started > BUDGET_MS
+          ? { url: urls[i], ok: false, error: "Skipped: out of time, try again" }
+          : await renderOne(browser, urls[i]);
       }
     };
     await Promise.all(Array.from({ length: Math.min(TABS, urls.length) }, lane));
@@ -87,12 +104,13 @@ async function renderOne(browser, url) {
     await page.setUserAgent(UA);
     await page.setRequestInterception(true);
     page.on("request", r => (["font", "media"].includes(r.resourceType()) ? r.abort() : r.continue()));
-    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 25000 });
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45000 });
     // wait until the app has drawn something
     await page
-      .waitForFunction(() => { const a = document.querySelector("#app"); return a && a.innerText.trim().length > 40; }, { timeout: 12000 })
+      .waitForFunction(() => { const a = document.querySelector("#app"); return a && a.innerText.trim().length > 40; }, { timeout: 25000 })
       .catch(() => {});
-    await new Promise(r => setTimeout(r, 1500)); // let lists/comments finish loading
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)).catch(() => {}); // trigger lazy-loaded comments
+    await new Promise(r => setTimeout(r, 3000)); // let lists/comments finish loading
     return { url, ok: true, finalUrl: page.url(), html: await page.content() };
   } catch (e) {
     return { url, ok: false, error: String((e && e.message) || e) };
