@@ -1,0 +1,9 @@
+{
+  "name": "joyland-chromium-fetcher",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@sparticuz/chromium": "^131.0.0",
+    "puppeteer-core": "^23.11.1"
+  }
+}
